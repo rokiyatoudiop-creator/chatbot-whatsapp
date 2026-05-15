@@ -1,0 +1,6 @@
+{
+  "name": "Assistant Virtuel Pro",
+  "description": "Assistant IA omnicanal (WhatsApp, Messenger, Instagram) avec gestion intelligente des intentions et escalade humaine.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
