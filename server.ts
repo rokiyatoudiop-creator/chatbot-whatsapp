@@ -12,7 +12,7 @@ app.use(express.json());
 
 const PORT = 3000;
 
-// Default Company Info (In a real app, this would be in a DB)
+// Default Company Info
 let currentCompanyInfo = {
   name: "Colweyz",
   activity: "Plateforme e-commerce spécialisée dans les produits électroniques : smartphones, informatique, gaming et objets connectés haute performance.",
@@ -27,6 +27,7 @@ let currentKeyUsed: string | null = null;
 
 function getAIClient() {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  console.log("🔑 API Key utilisée:", apiKey ? apiKey.substring(0, 10) + "..." : "AUCUNE");
   if (!apiKey) {
     throw new Error("ERREUR_API_KEY_MANQUANTE");
   }
@@ -85,38 +86,11 @@ Classifie et réponds selon : HORAIRES/ADRESSE/CONTACT, SUIVI_COMMANDE, RECLAMAT
 - Limite à 3 phrases.
 `;
 
-  console.log(`[AI] Processing for ${channel}: ${message.substring(0, 30)}...`);
-
-  // ===========================================
-  // 🔧 MODE SIMULATION (Fallback Sécurisé)
-  // Active cette option si l'API Google est défaillante.
-  // ===========================================
-  const SIMULATION_MODE = true; // Mettre à false pour réactiver l'IA
-
-  if (SIMULATION_MODE) {
-    console.log(`[SIMULATION] Traitement du message : "${message}"`);
-    const msg = message.toLowerCase();
-    let reply = `Bonjour et merci pour votre message sur ${channel}. Un conseiller prendra en charge votre demande dans les plus brefs délais.`;
-
-    if (msg.includes('horaire') || msg.includes('ouvert') || msg.includes('fermé')) {
-      reply = `Notre service client est ouvert du lundi au samedi, de 8h30 à 19h30. N'hésitez pas si vous avez d'autres questions ! 😊`;
-    } else if (msg.includes('livraison') || msg.includes('commande') || msg.includes('colis')) {
-      reply = `Votre commande est en cours de préparation. Nous proposons la Livraison Express en 24h ou la Livraison Standard gratuite sous 2-3 jours ouvrés.`;
-    } else if (msg.includes('garantie') || msg.includes('retour') || msg.includes('remboursé')) {
-      reply = `Vous bénéficiez de la garantie "Satisfait ou Remboursé" sous 30 jours pour tout produit non endommagé. Votre satisfaction est notre priorité.`;
-    } else if (msg.includes('bonjour') || msg.includes('salut')) {
-      reply = `Bonjour ! Merci d'avoir contacté ${currentCompanyInfo.name}. Comment puis-je vous aider aujourd'hui ?`;
-    }
-
-    console.log(`[SIMULATION] Réponse envoyée : "${reply}"`);
-    return reply;
-  }
-  // ===========================================
-  // FIN DU MODE SIMULATION
-  // ===========================================
+  console.log(`[AI] Processing for ${channel}: "${message.substring(0, 50)}..."`);
   
   try {
     const ai = getAIClient();
+    console.log("[AI] Appel à Google Gemini...");
     const response = await ai.models.generateContent({
       model: "gemini-3-flash-preview",
       contents: message,
@@ -126,15 +100,19 @@ Classifie et réponds selon : HORAIRES/ADRESSE/CONTACT, SUIVI_COMMANDE, RECLAMAT
       },
     });
 
+    console.log("[AI] Réponse reçue:", JSON.stringify(response).substring(0, 200));
+
     if (!response || !response.text) {
+      console.error("[AI] Réponse vide ou invalide");
       throw new Error("L'IA n'a pas pu formuler de réponse.");
     }
 
+    console.log("[AI] Texte de la réponse:", response.text.substring(0, 100));
     return response.text;
   } catch (error: any) {
-    console.error("[AI] Error:", error.message || error);
+    console.error("[AI] ERREUR COMPLÈTE:", JSON.stringify(error, null, 2));
+    console.error("[AI] Message:", error.message || error);
     
-    // Detect specifically billing/quota issues
     const errorMessage = error.message || "";
     if (errorMessage.includes("RESOURCE_EXHAUSTED") || errorMessage.includes("prepayment credits")) {
       throw new Error("ERREUR_CREDITS_EPUISE");
@@ -148,8 +126,11 @@ Classifie et réponds selon : HORAIRES/ADRESSE/CONTACT, SUIVI_COMMANDE, RECLAMAT
 // Helper: Send message to Meta (WhatsApp)
 async function sendWhatsAppMessage(to: string, text: string) {
   const url = `https://graph.facebook.com/v21.0/${process.env.WHATSAPP_PHONE_NUMBER_ID}/messages`;
+  console.log("[WhatsApp] Envoi à:", to);
+  console.log("[WhatsApp] URL:", url.substring(0, 80) + "...");
+  console.log("[WhatsApp] Token:", process.env.WHATSAPP_ACCESS_TOKEN ? process.env.WHATSAPP_ACCESS_TOKEN.substring(0, 10) + "..." : "MANQUANT");
   try {
-    await axios.post(
+    const response = await axios.post(
       url,
       {
         messaging_product: "whatsapp",
@@ -161,8 +142,9 @@ async function sendWhatsAppMessage(to: string, text: string) {
         headers: { Authorization: `Bearer ${process.env.WHATSAPP_ACCESS_TOKEN}` },
       }
     );
+    console.log("[WhatsApp] Réponse API:", JSON.stringify(response.data).substring(0, 200));
   } catch (error: any) {
-    console.error("WhatsApp API Error:", error.response?.data || error.message);
+    console.error("[WhatsApp] ERREUR COMPLÈTE:", JSON.stringify(error.response?.data || error.message, null, 2));
   }
 }
 
@@ -185,24 +167,14 @@ app.get("/webhook", (req, res) => {
   const token = req.query["hub.verify_token"];
   const challenge = req.query["hub.challenge"];
 
-  console.log("🔍 Webhook GET reçu !");
-  console.log("Mode:", mode);
-  console.log("Token reçu:", token);
-  console.log("Token attendu:", process.env.META_VERIFY_TOKEN);
-  console.log("Challenge:", challenge);
-
   if (mode && token) {
     if (mode === "subscribe" && token === process.env.META_VERIFY_TOKEN) {
-      console.log("✅ WEBHOOK_VERIFIED - Envoi du challenge:", challenge);
+      console.log("✅ WEBHOOK_VERIFIED");
       res.status(200).send(challenge);
     } else {
-      console.log("❌ Échec vérification - Tokens différents ou mode incorrect");
-      console.log("Token reçu: '" + token + "'");
-      console.log("Token attendu: '" + process.env.META_VERIFY_TOKEN + "'");
       res.sendStatus(403);
     }
   } else {
-    console.log("❌ Paramètres manquants (mode ou token)");
     res.sendStatus(400);
   }
 });
@@ -210,9 +182,8 @@ app.get("/webhook", (req, res) => {
 // Webhook Handler (POST)
 app.post("/webhook", async (req, res) => {
   const body = req.body;
-  console.log("📩 Webhook POST reçu:", JSON.stringify(body).substring(0, 200));
+  console.log("📩 Webhook POST reçu:", JSON.stringify(body).substring(0, 300));
 
-  // Handle WhatsApp
   if (body.object === "whatsapp_business_account") {
     if (body.entry && body.entry[0].changes && body.entry[0].changes[0].value.messages) {
       const message = body.entry[0].changes[0].value.messages[0];
@@ -220,20 +191,22 @@ app.post("/webhook", async (req, res) => {
       const text = message.text?.body;
 
       if (text) {
-        console.log(`📱 WhatsApp de ${from}: ${text}`);
+        console.log(`📱 WhatsApp de ${from}: "${text}"`);
         try {
           const aiResponse = await generateAIResponse(text, "WhatsApp");
+          console.log("🤖 Réponse IA:", aiResponse);
           await sendWhatsAppMessage(from, aiResponse);
           console.log("✅ Réponse envoyée à", from);
         } catch (error: any) {
-          console.error("❌ Erreur:", error.message);
+          console.error("❌ Erreur generateAIResponse:", error.message);
+          // Envoyer le message d'erreur au client WhatsApp
+          await sendWhatsAppMessage(from, error.message);
         }
       }
     }
     return res.status(200).send("EVENT_RECEIVED");
   }
 
-  // Handle Messenger / Instagram
   if (body.object === "page" || body.object === "instagram") {
     if (body.entry && body.entry[0].messaging) {
       const messaging = body.entry[0].messaging[0];
@@ -242,11 +215,9 @@ app.post("/webhook", async (req, res) => {
 
       if (messageText) {
         const channel = body.object === "page" ? "Facebook Messenger" : "Instagram";
-        console.log(`💬 ${channel} de ${senderId}: ${messageText}`);
         try {
           const aiResponse = await generateAIResponse(messageText, channel);
           await sendMetaGraphMessage(senderId, aiResponse);
-          console.log("✅ Réponse envoyée à", senderId);
         } catch (error: any) {
           console.error("❌ Erreur:", error.message);
         }
@@ -292,11 +263,17 @@ async function startServer() {
       res.sendFile(path.join(distPath, "index.html"));
     });
   }
-// Ignorer l'avertissement ngrok pour les requêtes externes
-app.use((req, res, next) => {
-  res.setHeader('ngrok-skip-browser-warning', 'true');
-  next();
-});
+
+  app.use((req, res, next) => {
+    res.setHeader('ngrok-skip-browser-warning', 'true');
+    next();
+  });
+
+  // Keep-alive
+  setInterval(() => {
+    console.log("💓 Keep-alive ping");
+  }, 600000);
+
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`✅ Server running on http://localhost:${PORT}`);
     console.log("📋 META_VERIFY_TOKEN configuré:", process.env.META_VERIFY_TOKEN ? "OUI" : "NON");
