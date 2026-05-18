@@ -86,6 +86,34 @@ Classifie et réponds selon : HORAIRES/ADRESSE/CONTACT, SUIVI_COMMANDE, RECLAMAT
 `;
 
   console.log(`[AI] Processing for ${channel}: ${message.substring(0, 30)}...`);
+
+  // ===========================================
+  // 🔧 MODE SIMULATION (Fallback Sécurisé)
+  // Active cette option si l'API Google est défaillante.
+  // ===========================================
+  const SIMULATION_MODE = true; // Mettre à false pour réactiver l'IA
+
+  if (SIMULATION_MODE) {
+    console.log(`[SIMULATION] Traitement du message : "${message}"`);
+    const msg = message.toLowerCase();
+    let reply = `Bonjour et merci pour votre message sur ${channel}. Un conseiller prendra en charge votre demande dans les plus brefs délais.`;
+
+    if (msg.includes('horaire') || msg.includes('ouvert') || msg.includes('fermé')) {
+      reply = `Notre service client est ouvert du lundi au samedi, de 8h30 à 19h30. N'hésitez pas si vous avez d'autres questions ! 😊`;
+    } else if (msg.includes('livraison') || msg.includes('commande') || msg.includes('colis')) {
+      reply = `Votre commande est en cours de préparation. Nous proposons la Livraison Express en 24h ou la Livraison Standard gratuite sous 2-3 jours ouvrés.`;
+    } else if (msg.includes('garantie') || msg.includes('retour') || msg.includes('remboursé')) {
+      reply = `Vous bénéficiez de la garantie "Satisfait ou Remboursé" sous 30 jours pour tout produit non endommagé. Votre satisfaction est notre priorité.`;
+    } else if (msg.includes('bonjour') || msg.includes('salut')) {
+      reply = `Bonjour ! Merci d'avoir contacté ${currentCompanyInfo.name}. Comment puis-je vous aider aujourd'hui ?`;
+    }
+
+    console.log(`[SIMULATION] Réponse envoyée : "${reply}"`);
+    return reply;
+  }
+  // ===========================================
+  // FIN DU MODE SIMULATION
+  // ===========================================
   
   try {
     const ai = getAIClient();
