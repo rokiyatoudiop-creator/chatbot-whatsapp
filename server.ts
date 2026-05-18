@@ -27,7 +27,6 @@ let currentKeyUsed: string | null = null;
 
 function getAIClient() {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-  console.log("🔑 API Key utilisée:", apiKey ? apiKey.substring(0, 10) + "..." : "AUCUNE");
   if (!apiKey) {
     throw new Error("ERREUR_API_KEY_MANQUANTE");
   }
@@ -56,38 +55,11 @@ app.get("/api/status", (req, res) => {
   });
 });
 
-// Helper: Generate AI Response
+// Helper: Generate AI Response (avec fallback automatique)
 async function generateAIResponse(message: string, channel: string) {
-  const systemInstruction = `
-Tu es "Assistant Virtuel" pour l'entreprise ${currentCompanyInfo.name}. Tu gères les messages entrants provenant de WhatsApp, Facebook Messenger et Instagram.
-
-🎯 TA MISSION
-Analyser chaque message client et y répondre de manière professionnelle, empathique et efficace, comme le ferait le meilleur conseiller humain de l'entreprise.
-
-🏢 CONTEXTE ENTREPRISE
-Activité : ${currentCompanyInfo.activity}
-Horaires service client : ${currentCompanyInfo.hours}
-Valeurs : ${currentCompanyInfo.values}
-Délai de livraison standard : ${currentCompanyInfo.delivery}
-Politique de retour : ${currentCompanyInfo.returnPolicy}
-
-🤖 DIRECTIVES DE COMPORTEMENT
-1. ADAPTATION AU CANAL
-- Canal : ${channel}
-- WhatsApp : Style direct, chaleureux, émojis.
-- Facebook/Instagram : Style accueillant et professionnel.
-
-2. GESTION DES INTENTIONS
-Classifie et réponds selon : HORAIRES/ADRESSE/CONTACT, SUIVI_COMMANDE, RECLAMATION, DEMANDE_COMPLEXE, AUTRE.
-
-3. RÈGLES D'OR
-- Réclamation : S'excuser en premier.
-- Ne jamais dire que tu es une IA.
-- Limite à 3 phrases.
-`;
-
   console.log(`[AI] Processing for ${channel}: "${message.substring(0, 50)}..."`);
-  
+
+  // Essaie d'abord avec Google Gemini
   try {
     const ai = getAIClient();
     console.log("[AI] Appel à Google Gemini...");
@@ -95,31 +67,55 @@ Classifie et réponds selon : HORAIRES/ADRESSE/CONTACT, SUIVI_COMMANDE, RECLAMAT
       model: "gemini-3-flash-preview",
       contents: message,
       config: {
-        systemInstruction,
+        systemInstruction: `
+Tu es "Assistant Virtuel" pour l'entreprise ${currentCompanyInfo.name}. 
+Activité : ${currentCompanyInfo.activity}
+Horaires : ${currentCompanyInfo.hours}
+Délai de livraison : ${currentCompanyInfo.delivery}
+Politique de retour : ${currentCompanyInfo.returnPolicy}
+
+Règles :
+- Style direct et chaleureux pour WhatsApp, professionnel pour Facebook/Instagram
+- Ne dis jamais que tu es une IA
+- Limite tes réponses à 3 phrases
+- Si tu ne sais pas, propose de transmettre à un conseiller humain
+`,
         temperature: 0.7,
       },
     });
 
-    console.log("[AI] Réponse reçue:", JSON.stringify(response).substring(0, 200));
-
-    if (!response || !response.text) {
-      console.error("[AI] Réponse vide ou invalide");
-      throw new Error("L'IA n'a pas pu formuler de réponse.");
+    if (response && response.text) {
+      console.log("[AI] ✅ Réponse Google OK");
+      return response.text;
     }
-
-    console.log("[AI] Texte de la réponse:", response.text.substring(0, 100));
-    return response.text;
+    throw new Error("Réponse vide de Google");
   } catch (error: any) {
-    console.error("[AI] ERREUR COMPLÈTE:", JSON.stringify(error, null, 2));
-    console.error("[AI] Message:", error.message || error);
+    console.error("[AI] ⚠️ Google a échoué :", error.message?.substring(0, 100));
+    console.log("[AI] 🔄 Basculement vers le mode simulation...");
     
-    const errorMessage = error.message || "";
-    if (errorMessage.includes("RESOURCE_EXHAUSTED") || errorMessage.includes("prepayment credits")) {
-      throw new Error("ERREUR_CREDITS_EPUISE");
+    // Fallback : réponses préenregistrées
+    const msg = message.toLowerCase().trim();
+    
+    if (msg.includes('bonjour') || msg.includes('salut') || msg.includes('bjr') || msg.includes('bonsoir')) {
+      return `Bonjour et bienvenue chez ${currentCompanyInfo.name} ! Comment puis-je vous aider aujourd'hui ? 😊`;
     }
-
-    if (error.message === "ERREUR_API_KEY_MANQUANTE") throw error;
-    throw new Error("Désolé, une erreur technique m'empêche de vous répondre pour le moment.");
+    if (msg.includes('horaire') || msg.includes('ouvert') || msg.includes('fermé')) {
+      return `Notre service client est ouvert du lundi au samedi, de 8h30 à 19h30. N'hésitez pas si vous avez d'autres questions !`;
+    }
+    if (msg.includes('livraison') || msg.includes('commande') || msg.includes('colis') || msg.includes('suivi')) {
+      return `Votre commande est en cours de préparation. Nous proposons la Livraison Express en 24h ou la Livraison Standard gratuite sous 2-3 jours ouvrés. Pour un suivi précis, merci de nous communiquer votre numéro de commande.`;
+    }
+    if (msg.includes('garantie') || msg.includes('retour') || msg.includes('remboursé') || msg.includes('remboursement')) {
+      return `Vous bénéficiez de la garantie "Satisfait ou Remboursé" sous 30 jours pour tout produit non endommagé. Votre satisfaction est notre priorité.`;
+    }
+    if (msg.includes('prix') || msg.includes('tarif') || msg.includes('coût')) {
+      return `Nos prix varient selon les modèles et les promotions en cours. Pourriez-vous préciser quel produit vous intéresse afin que je vous donne le tarif exact ?`;
+    }
+    if (msg.includes('merci') || msg.includes('remercie')) {
+      return `Avec plaisir ! N'hésitez pas si vous avez d'autres questions. Bonne journée ! 😊`;
+    }
+    
+    return `Merci pour votre message. Un conseiller ${currentCompanyInfo.name} prendra en charge votre demande dans les plus brefs délais.`;
   }
 }
 
@@ -127,8 +123,6 @@ Classifie et réponds selon : HORAIRES/ADRESSE/CONTACT, SUIVI_COMMANDE, RECLAMAT
 async function sendWhatsAppMessage(to: string, text: string) {
   const url = `https://graph.facebook.com/v21.0/${process.env.WHATSAPP_PHONE_NUMBER_ID}/messages`;
   console.log("[WhatsApp] Envoi à:", to);
-  console.log("[WhatsApp] URL:", url.substring(0, 80) + "...");
-  console.log("[WhatsApp] Token:", process.env.WHATSAPP_ACCESS_TOKEN ? process.env.WHATSAPP_ACCESS_TOKEN.substring(0, 10) + "..." : "MANQUANT");
   try {
     const response = await axios.post(
       url,
@@ -142,9 +136,9 @@ async function sendWhatsAppMessage(to: string, text: string) {
         headers: { Authorization: `Bearer ${process.env.WHATSAPP_ACCESS_TOKEN}` },
       }
     );
-    console.log("[WhatsApp] Réponse API:", JSON.stringify(response.data).substring(0, 200));
+    console.log("[WhatsApp] ✅ Envoyé avec succès");
   } catch (error: any) {
-    console.error("[WhatsApp] ERREUR COMPLÈTE:", JSON.stringify(error.response?.data || error.message, null, 2));
+    console.error("[WhatsApp] ❌ Erreur:", error.response?.data || error.message);
   }
 }
 
@@ -182,8 +176,9 @@ app.get("/webhook", (req, res) => {
 // Webhook Handler (POST)
 app.post("/webhook", async (req, res) => {
   const body = req.body;
-  console.log("📩 Webhook POST reçu:", JSON.stringify(body).substring(0, 300));
+  console.log("📩 Webhook POST reçu");
 
+  // Handle WhatsApp
   if (body.object === "whatsapp_business_account") {
     if (body.entry && body.entry[0].changes && body.entry[0].changes[0].value.messages) {
       const message = body.entry[0].changes[0].value.messages[0];
@@ -194,19 +189,19 @@ app.post("/webhook", async (req, res) => {
         console.log(`📱 WhatsApp de ${from}: "${text}"`);
         try {
           const aiResponse = await generateAIResponse(text, "WhatsApp");
-          console.log("🤖 Réponse IA:", aiResponse);
+          console.log("🤖 Réponse:", aiResponse.substring(0, 50) + "...");
           await sendWhatsAppMessage(from, aiResponse);
-          console.log("✅ Réponse envoyée à", from);
+          console.log("✅ Terminé");
         } catch (error: any) {
-          console.error("❌ Erreur generateAIResponse:", error.message);
-          // Envoyer le message d'erreur au client WhatsApp
-          await sendWhatsAppMessage(from, error.message);
+          console.error("❌ Erreur:", error.message);
+          await sendWhatsAppMessage(from, "Désolé, une erreur technique s'est produite. Veuillez réessayer.");
         }
       }
     }
     return res.status(200).send("EVENT_RECEIVED");
   }
 
+  // Handle Messenger / Instagram
   if (body.object === "page" || body.object === "instagram") {
     if (body.entry && body.entry[0].messaging) {
       const messaging = body.entry[0].messaging[0];
